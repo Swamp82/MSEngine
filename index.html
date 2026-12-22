@@ -63,6 +63,25 @@
   details summary { cursor: pointer; color: var(--muted); }
   footer { color: var(--muted); font-size: .85rem; margin-top: 24px; }
   a { color: var(--accent); }
+  #fx { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
+  .drop.small { padding: 14px; font-size: .95rem; }
+  .meter { height: 10px; background: var(--bar); border-radius: 5px; overflow: hidden; margin: 8px 0 4px; }
+  .meter > div { height: 100%; background: var(--ok); }
+  .meter.full > div { background: var(--bad); }
+  .fxcols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+  @media (max-width: 640px) { .fxcols { grid-template-columns: 1fr; } }
+  .fxcols > div { min-width: 0; }
+  .fxcols h3 { font-size: .95rem; margin: 0 0 6px; }
+  .fxcols input[type=search] { width: 100%; font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); margin: 0 0 6px; }
+  .fxlist { border: 1px solid var(--line); border-radius: 8px; height: 340px; overflow: auto; }
+  .fxlist .cat { position: sticky; top: 0; background: var(--code); font-size: .8rem; font-weight: 700; padding: 3px 8px; color: var(--muted); }
+  .fxrow { display: flex; gap: 8px; align-items: center; padding: 4px 6px 4px 8px; border-top: 1px solid var(--line); }
+  .fxrow .t { flex: 1; min-width: 0; }
+  .fxrow .t b { font-weight: 600; }
+  .fxrow .t span { display: block; color: var(--muted); font-size: .78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fxrow button { padding: 2px 10px; font-size: .85rem; flex: none; }
+  .fxrow.new { background: var(--pick); }
+  #fx-problems:empty { display: none; }
 </style>
 </head>
 <body>
@@ -92,12 +111,34 @@
       <span><b>MIDISTOMP V2.0.5</b><span class="muted">Custom firmware by Luca: effect routing, looper, Perform mode, full MIDI control. Built here from Zoom's updater with Luca's own builder. Your installed effects and the boot code are not touched.</span></span></label>
     <label class="check indent" id="oc-wrap" hidden><input type="checkbox" id="oc">
       <span>408 MHz overclock build (optional, from the same builder). Leave this off if you're unsure.</span></label>
+    <label class="choice"><input type="radio" name="fw" value="effects" id="fw-fx">
+      <span><b>Effects only</b><span class="muted">Add effects from the MS-50G and MS-60B (or .ZDL files) and remove ones you don't use, like Zoom Effect Manager. Only the effects area is rewritten: the firmware (stock or MIDISTOMP), your patches and settings are not touched.</span></span></label>
     <div class="credit muted" id="ms-credit" hidden>
       MIDISTOMP is made by <b>Luca</b> (<a href="https://github.com/matujuice" target="_blank" rel="noopener">@matujuice</a>), MIT licence:
       <a href="https://github.com/matujuice/zoom-ms-midistomp" target="_blank" rel="noopener">github.com/matujuice/zoom-ms-midistomp</a>.
       This page downloads his builder from his GitHub at commit <code id="ms-commit"></code> and runs it unmodified, so the result is the same as his MIDISTOMP-builder program. Read his <a href="https://github.com/matujuice/zoom-ms-midistomp#readme" target="_blank" rel="noopener">user guide</a>; for MIDISTOMP problems, use <a href="https://github.com/matujuice/zoom-ms-midistomp/issues" target="_blank" rel="noopener">his issues page</a>.
     </div>
     <div id="fw-status" class="row"></div>
+    <div id="fx" hidden>
+      <label class="drop small" id="fx-drop">
+        <input type="file" id="fx-file" multiple accept=".zip,.exe,.zdl,.bin">
+        <span>Add effects from: Zoom's <b>MS-50G</b> or <b>MS-60B</b> updater (.zip or .exe, from Zoom's support pages), <b>.ZDL</b> effect files, or a 4 MB chip dump of your pedal. Several files at once are fine.</span>
+      </label>
+      <div id="fx-sources" class="muted" style="margin-top:8px"></div>
+      <div class="row">
+        <span>Start from</span><select id="fx-base"></select>
+        <button class="secondary" id="fx-reset">Reset list</button>
+      </div>
+      <p class="muted">The pedal can't be read in update mode, so the list starts from Zoom's MS-70CDR effects. If you added effects to this pedal before (Effect Manager), start from a chip dump instead, or add them again here; anything not in this list is removed. Patches that use a removed effect lose that effect.</p>
+      <div class="meter" id="fx-meter"><div></div></div>
+      <div class="muted" id="fx-space"></div>
+      <div id="fx-problems" class="warn"></div>
+      <div class="fxcols">
+        <div><h3>On the pedal (<span id="fx-n-on">0</span>)</h3><input type="search" id="fx-q-on" placeholder="Filter"><div class="fxlist" id="fx-on"></div></div>
+        <div><h3>Available to add (<span id="fx-n-add">0</span>)</h3><input type="search" id="fx-q-add" placeholder="Filter"><div class="fxlist" id="fx-add"></div></div>
+      </div>
+      <p class="muted" style="margin-top:10px">Effects made for one model run on the others (same hardware); this is what Zoom Effect Manager and Zoom-Firmware-Editor do. Guitar amps from the MS-50G need <code>CMN_DRV.ZDL</code> and bass effects from the MS-60B need <code>CMN_BASS.ZDL</code>; they are added for you.</p>
+    </div>
   </section>
 
   <section>
@@ -146,15 +187,16 @@
     <summary>How it works</summary>
     <p class="muted">Zoom's updater sends the firmware to the pedal as MIDI SysEx messages. This page does the same through Web MIDI. It reads the firmware parts and the list of flash steps from the updater, checks them against known SHA-256 hashes, then erases and writes each area in 2048-byte blocks. Every block carries a CRC-32 and is acknowledged by the pedal, and blocks are resent up to 6 times. See <a href="PROTOCOL.md">PROTOCOL.md</a>.</p>
   </details>
-  <footer>No Zoom or MIDISTOMP files are hosted here. Zoom and MultiStomp are trademarks of Zoom Corporation. MIDISTOMP © Luca (matujuice), MIT licence.</footer>
+  <footer>No Zoom or MIDISTOMP files are hosted here. Zoom and MultiStomp are trademarks of Zoom Corporation. MIDISTOMP © Luca (matujuice), MIT licence. The effect file system format comes from <a href="https://github.com/Barsik-Barbosik/Zoom-Firmware-Editor" target="_blank" rel="noopener">Zoom-Firmware-Editor</a> by Barsik-Barbosik (MIT) and MIDISTOMP's notes.</footer>
 </main>
 
 <script src="core.js"></script>
 <script src="midistomp.js"></script>
+<script src="effects.js"></script>
 <script>
 (() => {
   'use strict';
-  const C = window.ZoomCore, M = window.Midistomp;
+  const C = window.ZoomCore, M = window.Midistomp, E = window.ZoomEffects;
   const $ = (id) => document.getElementById(id);
   const hex = (n) => '0x' + n.toString(16);
   // stock = { exe, official }, plan = { name, res, steps, allowedIds, verified, kind }
@@ -188,6 +230,7 @@
       const official = sha === C.OFFICIAL_EXE_SHA256;
       const prebuilt = official ? null : await M.identify(bytes);
       stock = { exe: bytes, official, sha, prebuilt };
+      fxSetStockSource(bytes, official ? "Zoom MS-70CDR 2.10 effects (step 1)" : 'Effects in the step 1 updater');
       if (official) { pill($('file-status'), 'ok', "Verified: Zoom's official MS-70CDR 2.10 updater"); log('Updater verified (official 2.10).', 'ok'); }
       else if (prebuilt) { pill($('file-status'), 'ok', 'Verified: MIDISTOMP V2.0.5 updater from Luca\'s builder'); log('This is an updater from the MIDISTOMP builder (verified).', 'ok'); }
       else { pill($('file-status'), 'warn', 'Not the official 2.10 updater'); $('custom-wrap').hidden = false; log('The updater layout is valid, but it is not the official 2.10 file.', 'warn'); }
@@ -207,10 +250,12 @@
   async function choose() {
     const token = ++buildToken;
     const ms = fw() === 'midistomp';
-    $('oc-wrap').hidden = !ms; $('ms-credit').hidden = !ms;
+    const fxMode = fw() === 'effects';
+    $('oc-wrap').hidden = !ms; $('ms-credit').hidden = !ms; $('fx').hidden = !fxMode;
     plan = null; connected = false; render();
-    if (!stock) { pill($('fw-status'), 'muted', ''); return; }
+    if (!stock) { pill($('fw-status'), 'muted', fxMode ? 'Load the MS-70CDR updater in step 1 first.' : ''); return; }
     try {
+      if (fxMode) { fxRebuild(); return; }
       if (!ms) {
         if (stock.prebuilt) { plan = planFrom(stock.exe, `MIDISTOMP V2.0.5${stock.prebuilt === '408f' ? ' (408 MHz overclock)' : ''} (pre-built updater)`, 'midistomp', M.ALLOWED_IDS, true); pill($('fw-status'), 'ok', 'Using the MIDISTOMP updater you loaded.'); }
         else { plan = planFrom(stock.exe, stock.official ? 'Zoom stock 2.10' : 'Custom updater', 'stock', C.ALLOWED_DEVICE_IDS, stock.official); pill($('fw-status'), stock.official ? 'ok' : 'warn', stock.official ? 'Ready: Zoom stock 2.10' : 'Ready: custom updater (tick the box in step 1)'); }
@@ -233,6 +278,161 @@
   }
   document.querySelectorAll('input[name=fw]').forEach((r) => r.addEventListener('change', choose));
   $('oc').addEventListener('change', choose);
+
+  // ---------------------------------------------------------------- effects
+  // sources: [{ id, label, kind, img?, files: [{ name, data, info, key }] }]
+  // onPedal: Map name -> file (insertion order = file table order)
+  const fxSources = []; let onPedal = new Map(), fxKeyN = 0;
+  const contentKey = new Map();               // dedupe identical files across sources
+  async function keyOf(data) { return (await C.sha256hex(data)).slice(0, 16); }
+  function srcFiles(img) {
+    const p = E.parseFs(img);
+    if (p.problems.length) log(`Some files could not be read: ${p.problems.join('; ')}`, 'warn');
+    return p.files;
+  }
+  async function addSource(src) {
+    for (const f of src.files) { f.info = E.zdlInfo(f.data); f.src = src; f.key = await keyOf(f.data); f.text = new TextDecoder('latin1').decode(f.data); }
+    if (src.img) src.blockCount = E.parseFs(src.img).blockCount;
+    src.files = src.files.filter((f) => f.name !== E.FLST && f.info);
+    const i = fxSources.findIndex((s) => s.id === src.id);
+    if (i >= 0) fxSources[i] = src; else fxSources.push(src);
+    fxRenderSources();
+  }
+  async function fxSetStockSource(exe, label) {
+    try {
+      const img = E.fsFromExe(exe);
+      await addSource({ id: 'step1', label, kind: 'base', img, files: srcFiles(img) });
+      if (!onPedal.size || $('fx-base').value === 'step1') fxReset('step1');
+    } catch (e) { log('Effects: ' + e.message, 'warn'); }
+  }
+  function modelOf(name, bytes) {
+    const m = /MS-?(50G|60B|70CDR)/i.exec(name); if (m) return 'MS-' + m[1].toUpperCase();
+    const t = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 0x60000)));
+    const n = /ZOOM (MS-\d\d[A-Z]+)/.exec(t); return n ? n[1] : name;
+  }
+  async function fxLoad(fileList) {
+    for (const f of fileList) {
+      try {
+        let bytes = new Uint8Array(await f.arrayBuffer());
+        if (/\.zdl$/i.test(f.name)) {
+          const name = f.name.toUpperCase();
+          if (name.length > 12) throw new Error(`${f.name}: file name is longer than 12 characters (8.3), the pedal can't store it.`);
+          if (!E.zdlInfo(bytes)) throw new Error(`${f.name} is not a Zoom .ZDL effect.`);
+          const z = fxSources.find((s) => s.id === 'zdl') || { id: 'zdl', label: 'Your .ZDL files', kind: 'zdl', files: [] };
+          z.files = z.files.filter((x) => x.name !== name).concat([{ name, data: bytes }]);
+          await addSource(z); log(`Added ${name}.`, 'ok'); continue;
+        }
+        if (bytes.length === 0x400000 && !/\.(exe|zip)$/i.test(f.name)) {
+          const img = E.fsFromDump(bytes), id = 'dump:' + f.name;
+          await addSource({ id, label: `Chip dump ${f.name}`, kind: 'dump', img, files: srcFiles(img) });
+          const o = document.createElement('option'); o.value = id; o.textContent = `My pedal (dump ${f.name})`;
+          if (![...$('fx-base').options].some((x) => x.value === id)) $('fx-base').appendChild(o);
+          log(`Read the effects from ${f.name}. You can start from it in "Start from".`, 'ok'); continue;
+        }
+        const inner = await C.exeFromZip(bytes); if (inner) bytes = inner;
+        const img = E.fsFromExe(bytes), model = modelOf(f.name, bytes);
+        await addSource({ id: 'upd:' + model, label: `${model} updater`, kind: 'updater', img, files: srcFiles(img) });
+        log(`Read ${model} effects from ${f.name}.`, 'ok');
+      } catch (e) { log(e.message, 'err'); pill($('fw-status'), 'bad', e.message); }
+    }
+    fxRebuild();
+  }
+  function fxRenderSources() {
+    $('fx-sources').textContent = fxSources.length ? 'Effect sources: ' + fxSources.map((s) => `${s.label} (${s.files.length})`).join(' · ') : '';
+    const sel = $('fx-base'), want = sel.value;
+    const opts = fxSources.filter((s) => s.kind === 'base' || s.kind === 'dump');
+    sel.innerHTML = '';
+    for (const s of opts) { const o = document.createElement('option'); o.value = s.id; o.textContent = s.kind === 'dump' ? `My pedal (${s.label.replace(/^Chip dump /, 'dump ')})` : s.label; sel.appendChild(o); }
+    if (opts.some((s) => s.id === want)) sel.value = want;
+  }
+  function baseSource() { return fxSources.find((s) => s.id === $('fx-base').value) || fxSources.find((s) => s.id === 'step1'); }
+  function fxReset(id) {
+    const s = fxSources.find((x) => x.id === (id || $('fx-base').value)); if (!s) return;
+    onPedal = new Map(s.files.map((f) => [f.name, f]));
+    fxRebuild();
+  }
+  const libsAll = () => {
+    const seen = new Map();
+    for (const s of fxSources) for (const f of s.files) if (f.info.library && !seen.has(f.name)) seen.set(f.name, { ...f, symbols: E.libSymbols(f.data) });
+    return [...seen.values()];
+  };
+  function fxAdd(f) {
+    onPedal.delete(f.name); onPedal.set(f.name, f);
+    const libs = libsAll();
+    for (const dep of E.dependencies(f, libs)) if (!onPedal.has(dep)) {
+      onPedal.set(dep, libs.find((l) => l.name === dep)); log(`Added ${dep}, which ${f.info.title || f.name} needs.`, 'ok');
+    }
+    fxRebuild();
+  }
+  function fxRemove(name) { onPedal.delete(name); fxRebuild(); }
+  function row(f, btnText, onClick, note) {
+    const d = document.createElement('div'); d.className = 'fxrow';
+    const t = document.createElement('div'); t.className = 't';
+    const b = document.createElement('b'); b.textContent = f.info.title || f.name;
+    const sm = document.createElement('span'); sm.textContent = `${f.name} · ${E.blocksFor(f.data.length)} blocks · ${f.src.label.replace(/ updater$| effects.*$/, '')}${note ? ' · ' + note : ''}`;
+    t.append(b, sm);
+    const btn = document.createElement('button'); btn.className = 'secondary'; btn.textContent = btnText; btn.disabled = busy; btn.addEventListener('click', onClick);
+    d.append(t, btn); return d;
+  }
+  function fillList(el, items, q) {
+    el.innerHTML = ''; let cat = null;
+    const rx = q ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null;
+    const shown = items.filter(([f]) => !rx || rx.test(f.name) || rx.test(f.info.title) || rx.test(f.info.category));
+    shown.sort((a, b) => (a[0].info.library - b[0].info.library) || (a[0].info.type - b[0].info.type));
+    for (const [f, ...r] of shown) {
+      const c = f.info.library ? 'Support libraries' : f.info.category;
+      if (c !== cat) { cat = c; const h = document.createElement('div'); h.className = 'cat'; h.textContent = c; el.appendChild(h); }
+      el.appendChild(row(f, ...r));
+    }
+    if (!shown.length) { const h = document.createElement('div'); h.className = 'cat'; h.textContent = items.length ? 'Nothing matches the filter.' : 'Nothing here yet.'; el.appendChild(h); }
+  }
+  function fxRebuild() {
+    if (fw() !== 'effects') return;
+    const base = baseSource();
+    const libs = libsAll();
+    const onItems = [...onPedal.values()].map((f) => {
+      const users = f.info.library ? [...onPedal.values()].filter((g) => !g.info.library && E.dependencies(g, [libs.find((l) => l.name === f.name) || { name: f.name, symbols: E.libSymbols(f.data) }]).length).length : 0;
+      return [f, 'Remove', () => fxRemove(f.name), f.info.library ? `needed by ${users}` : ''];
+    });
+    const avail = new Map();
+    for (const s of fxSources) for (const f of s.files) {
+      const cur = onPedal.get(f.name);
+      if (cur && cur.key === f.key) continue;
+      const k = f.name + '|' + f.key; if (avail.has(k)) continue;
+      avail.set(k, [f, cur ? 'Replace' : 'Add', () => fxAdd(f), cur ? `replaces the ${cur.src.label.replace(/ updater$| effects.*$/, '')} version` : '']);
+    }
+    fillList($('fx-on'), onItems, $('fx-q-on').value); fillList($('fx-add'), [...avail.values()], $('fx-q-add').value);
+    $('fx-n-on').textContent = onPedal.size; $('fx-n-add').textContent = avail.size;
+    // problems: missing libraries
+    const problems = [];
+    for (const f of onPedal.values()) for (const dep of E.dependencies(f, libs)) if (!onPedal.has(dep)) problems.push(`${f.info.title || f.name} needs ${dep}.`);
+    $('fx-problems').textContent = problems.length ? 'Fix before flashing: ' + [...new Set(problems)].join(' ') : '';
+    plan = null;
+    if (!base) { pill($('fw-status'), 'muted', 'Load the MS-70CDR updater in step 1 first.'); render(); return; }
+    const files = [...onPedal.values()];
+    const used = E.usedBlocks(files) + 2, cap = E.capacity(base.blockCount);
+    $('fx-meter').firstElementChild.style.width = Math.min(100, 100 * used / cap).toFixed(1) + '%';
+    $('fx-meter').classList.toggle('full', used > cap);
+    $('fx-space').textContent = `${used} of ${cap} blocks used, ${cap - used} free (one block holds 4090 bytes; the effect list takes 2).`;
+    try {
+      if (problems.length) throw new Error('Some effects are missing a support library (see above).');
+      const img = E.buildFs(base.img, files.map((f) => ({ name: f.name, data: f.data })));
+      const steps = C.STEPS.filter((s) => s.addr === E.MS70_FS_ADDR).map((s) => ({ ...s, res: s.op === 'write' ? 137 : undefined }));
+      const verified = !!(stock && (stock.official || stock.prebuilt)) || base.kind === 'dump';
+      const changed = files.length !== base.files.length || files.some((f, i) => !base.files[i] || base.files[i].key !== f.key);
+      plan = { name: `Effects only: ${files.filter((f) => !f.info.library).length} effects${changed ? '' : ' (unchanged)'}`, kind: 'effects', res: { 137: img }, steps, allowedIds: C.ALLOWED_DEVICE_IDS, verified };
+      pill($('fw-status'), 'ok', `Ready: ${files.filter((f) => !f.info.library).length} effects, ${cap - used} blocks free.`);
+    } catch (e) { pill($('fw-status'), 'bad', e.message); }
+    render();
+  }
+  const fxDrop = $('fx-drop');
+  $('fx-file').addEventListener('change', (e) => { fxLoad([...e.target.files]); e.target.value = ''; });
+  fxDrop.addEventListener('dragover', (e) => { e.preventDefault(); fxDrop.classList.add('over'); });
+  fxDrop.addEventListener('dragleave', () => fxDrop.classList.remove('over'));
+  fxDrop.addEventListener('drop', (e) => { e.preventDefault(); fxDrop.classList.remove('over'); fxLoad([...e.dataTransfer.files]); });
+  $('fx-base').addEventListener('change', () => fxReset());
+  $('fx-reset').addEventListener('click', () => fxReset());
+  ['fx-q-on', 'fx-q-add'].forEach((id) => $(id).addEventListener('input', fxRebuild));
 
   // ---------------------------------------------------------------- MIDI
   function fillPorts() {
@@ -307,7 +507,7 @@
     const fileOk = plan && (plan.verified || $('custom-ok').checked);
     const linkOk = $('sim').checked || connected;
     $('btn-go').disabled = busy || !fileOk || !linkOk || !$('understand').checked;
-    ['btn-test', 'btn-rescan', 'btn-midi', 'write-boot', 'oc', 'file'].forEach((id) => { $(id).disabled = busy; });
+    ['btn-test', 'btn-rescan', 'btn-midi', 'write-boot', 'oc', 'file', 'fx-file', 'fx-base', 'fx-reset'].forEach((id) => { $(id).disabled = busy; });
     document.querySelectorAll('input[name=fw]').forEach((r) => { r.disabled = busy; });
   }
   ['custom-ok', 'understand', 'write-boot'].forEach((id) => $(id).addEventListener('change', render));
@@ -319,7 +519,7 @@
     try {
       const s = $('sim').checked ? newSession() : (session || newSession());
       s.allowedIds = plan.allowedIds;
-      log(`Starting update: ${plan.name}${writeBoot ? ', including boot code' : ', boot code left as is'}.`);
+      log(`Starting update: ${plan.name}${plan.kind === 'effects' ? ' (effects area only)' : writeBoot ? ', including boot code' : ', boot code left as is'}.`);
       await s.update(plan.res, { steps: plan.steps, writeBoot });
       pill($('conn-status'), 'ok', 'Update finished. Unplug the pedal, then power it on normally.');
       log(`Done in ${Math.round((Date.now() - t0) / 1000)} s.`, 'ok');
