@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MS-70CDR web flasher</title>
+<meta name="description" content="Update a Zoom MS-70CDR over USB-MIDI from the browser, using your own copy of Zoom's official updater.">
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1f; --muted: #5f6368; --line: #dcdad5;
+    --accent: #2f5bd3; --accent-ink: #ffffff; --ok: #1e7a3c; --warn: #9a6200; --bad: #b3261e;
+    --code: #f0efeb; --bar: #e6e4df;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #141416; --panel: #1d1d21; --ink: #ececef; --muted: #a0a3ab; --line: #34343a;
+      --accent: #7c9cff; --accent-ink: #0d1020; --ok: #5cc98a; --warn: #e3b14f; --bad: #ff8a80;
+      --code: #26262b; --bar: #2c2c32;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin: 0 0 16px; }
+  h2 { font-size: 1.05rem; margin: 0 0 12px; display: flex; gap: 10px; align-items: center; }
+  .num { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: .85rem; font-weight: 700; flex: none; }
+  p { margin: 0 0 10px; }
+  ol, ul { margin: 0 0 10px; padding-left: 22px; }
+  .muted { color: var(--muted); font-size: .92rem; }
+  .drop { border: 2px dashed var(--line); border-radius: 10px; padding: 22px; text-align: center; cursor: pointer; }
+  .drop.over { border-color: var(--accent); }
+  .drop input { display: none; }
+  button { font: inherit; border: 0; border-radius: 8px; padding: 10px 16px; background: var(--accent); color: var(--accent-ink); font-weight: 600; cursor: pointer; }
+  button.secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
+  select { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); min-width: 0; max-width: 100%; }
+  label.check { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; }
+  label.check input { margin-top: 4px; flex: none; }
+  .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .85rem; font-weight: 600; border: 1px solid currentColor; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  .bar { height: 12px; background: var(--bar); border-radius: 6px; overflow: hidden; margin: 10px 0 6px; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .15s; }
+  pre#log { background: var(--code); border-radius: 8px; padding: 12px; font: 12.5px/1.45 ui-monospace, Consolas, monospace; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 10px 0 0; }
+  code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size: .9em; }
+  details summary { cursor: pointer; color: var(--muted); }
+  footer { color: var(--muted); font-size: .85rem; margin-top: 24px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>MS-70CDR web flasher</h1>
+  <p class="sub">Update a Zoom MultiStomp MS-70CDR over USB from Chrome or Edge, without installing anything. Unofficial and not affiliated with Zoom. You use it at your own risk.</p>
+
+  <section id="s-file">
+    <h2><span class="num">1</span>Load Zoom's updater</h2>
+    <p>Download <b>MS-70CDR Version 2.10 Firmware (Win)</b> from <a href="https://zoomcorp.com/en/us/multi-effects/multistomp-pedals/ms-70cdr/ms-70cdr-support/" target="_blank" rel="noopener">Zoom's support page</a>, unzip it, and drop <code>ZOOM MS-70CDR v2.10 Updater.exe</code> here. Nothing is uploaded; the firmware is read inside your browser.</p>
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept=".exe">
+      <span id="drop-text">Drop the updater .exe here, or click to choose it</span>
+    </label>
+    <div id="file-status" class="row"></div>
+    <label class="check" id="modified-wrap" hidden>
+      <input type="checkbox" id="modified-ok">
+      <span>This is not Zoom's original 2.10 updater (for example a MIDISTOMP build). Its layout matches the MS-70CDR, and I accept the risk of flashing modified firmware.</span>
+    </label>
+  </section>
+
+  <section id="s-connect">
+    <h2><span class="num">2</span>Connect the pedal in update mode</h2>
+    <ol>
+      <li>Remove the batteries and the power adapter. The pedal must be powered from USB only.</li>
+      <li>Hold <b>both cursor keys</b> (up and down), then plug in the USB cable.</li>
+      <li>The screen shows <b>FIRMWARE UPDATE – Ready for firmware update!</b></li>
+      <li>Close Zoom's updater, Guitar Lab, your DAW and any other program that uses MIDI.</li>
+    </ol>
+    <div class="row">
+      <button id="btn-midi">Allow MIDI access</button>
+      <label class="check" style="margin:0"><input type="checkbox" id="sim"><span>Simulator (no pedal, for testing)</span></label>
+    </div>
+    <div class="row" id="ports" hidden>
+      <span>In</span><select id="in"></select>
+      <span>Out</span><select id="out"></select>
+      <button class="secondary" id="btn-rescan">Rescan</button>
+      <button class="secondary" id="btn-test">Test connection</button>
+    </div>
+    <div id="conn-status" class="row"></div>
+  </section>
+
+  <section id="s-flash">
+    <h2><span class="num">3</span>Update</h2>
+    <label class="check">
+      <input type="checkbox" id="write-boot">
+      <span><b>Also rewrite the boot code</b> (steps 2–3 of Zoom's updater). Leave this off unless you know you need it. The boot code is what lets the pedal enter update mode; if the update is interrupted while it is being written, the pedal can only be recovered with a flash programmer.</span>
+    </label>
+    <label class="check">
+      <input type="checkbox" id="understand">
+      <span>I won't unplug the pedal or close this tab until the update has finished.</span>
+    </label>
+    <div class="row">
+      <button id="btn-go" disabled>Start update</button>
+      <button class="secondary" id="btn-stop" hidden>Stop</button>
+    </div>
+    <div class="bar"><div id="bar"></div></div>
+    <div id="prog" class="muted">Not started.</div>
+    <pre id="log"></pre>
+  </section>
+
+  <details>
+    <summary>How it works</summary>
+    <p class="muted">Zoom's Windows updater sends the firmware to the pedal as MIDI SysEx messages. This page does the same through Web MIDI. It reads the four firmware parts out of the updater's resources, checks them against the SHA-256 hashes of the official 2.10 release, then runs Zoom's nine-step sequence: each flash area is erased, then written in 2048-byte blocks. Every block carries a CRC-32 and is acknowledged by the pedal, and blocks are resent up to 6 times. See <a href="PROTOCOL.md">PROTOCOL.md</a>.</p>
+  </details>
+  <footer>No Zoom firmware is hosted here. Zoom and MultiStomp are trademarks of Zoom Corporation.</footer>
+</main>
+
+<script src="core.js"></script>
+<script>
+(() => {
+  'use strict';
+  const C = window.ZoomCore;
+  const $ = (id) => document.getElementById(id);
+  const hex = (n) => '0x' + n.toString(16);
+  let res = null, resOfficial = false, midi = null, session = null, busy = false, connected = false;
+
+  // ---------------------------------------------------------------- log
+  function log(text, level) {
+    const t = new Date().toLocaleTimeString();
+    const line = document.createElement('span');
+    if (level) line.className = level === 'ok' ? 'ok' : level === 'warn' ? 'warn' : 'bad';
+    line.textContent = `[${t}] ${text}\n`;
+    $('log').appendChild(line);
+    $('log').scrollTop = $('log').scrollHeight;
+  }
+  function pill(el, cls, text) { el.innerHTML = ''; const s = document.createElement('span'); s.className = 'pill ' + cls; s.textContent = text; el.appendChild(s); }
+
+  // ---------------------------------------------------------------- file
+  async function loadFile(f) {
+    res = null; resOfficial = false; $('modified-wrap').hidden = true; $('modified-ok').checked = false;
+    $('drop-text').textContent = f.name;
+    try {
+      const r = C.extractBinResources(new Uint8Array(await f.arrayBuffer()));
+      const problems = C.checkLayout(r);
+      if (problems.length) throw new Error(problems.join('; '));
+      let same = 0;
+      for (const id of Object.keys(C.OFFICIAL_SHA256)) if ((await C.sha256hex(r[id])) === C.OFFICIAL_SHA256[id]) same++;
+      res = r; resOfficial = same === 4;
+      if (resOfficial) { pill($('file-status'), 'ok', "Verified: Zoom's official MS-70CDR 2.10 firmware"); log('Updater verified: all 4 firmware parts match the official 2.10 hashes.', 'ok'); }
+      else { pill($('file-status'), 'warn', `Modified firmware (${same}/4 parts match the official release)`); $('modified-wrap').hidden = false; log(`Updater layout OK but ${4 - same} part(s) differ from the official 2.10 release.`, 'warn'); }
+    } catch (e) { pill($('file-status'), 'bad', e.message); log(e.message, 'err'); }
+    refresh();
+  }
+  const drop = $('drop');
+  $('file').addEventListener('change', (e) => e.target.files[0] && loadFile(e.target.files[0]));
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); e.dataTransfer.files[0] && loadFile(e.dataTransfer.files[0]); });
+
+  // ---------------------------------------------------------------- MIDI
+  function fillPorts() {
+    const fill = (sel, ports) => {
+      const prev = sel.value; sel.innerHTML = '';
+      for (const p of ports) { const o = document.createElement('option'); o.value = p.id; o.textContent = p.name; sel.appendChild(o); }
+      const zoom = ports.find((p) => /zoom|ms series/i.test(p.name));
+      sel.value = ports.some((p) => p.id === prev) ? prev : zoom ? zoom.id : (ports[0] && ports[0].id) || '';
+    };
+    fill($('in'), [...midi.inputs.values()]); fill($('out'), [...midi.outputs.values()]);
+    $('ports').hidden = false;
+    const n = $('in').options.length;
+    if (!n) pill($('conn-status'), 'warn', 'No MIDI devices found. Plug the pedal in (update mode), then press Rescan.');
+    else if (!/zoom|ms series/i.test($('in').selectedOptions[0].textContent)) pill($('conn-status'), 'warn', '"ZOOM MS Series" not found. Check the cable and update mode, then Rescan.');
+    else pill($('conn-status'), 'muted', 'Found ZOOM MS Series. Press Test connection.');
+    connected = false; refresh();
+  }
+
+  function makePort() {
+    if ($('sim').checked) return C.simulatorPort({ log: (m) => log(m, 'warn') });
+    const input = midi.inputs.get($('in').value), output = midi.outputs.get($('out').value);
+    if (!input || !output) throw new Error('Choose the MIDI in and out ports first.');
+    let handler = () => {};
+    input.onmidimessage = (e) => handler(e.data);
+    return { send: (b) => output.send(b), onMessage: (h) => { handler = h; } };
+  }
+
+  $('btn-midi').addEventListener('click', async () => {
+    if ($('sim').checked) { pill($('conn-status'), 'ok', 'Simulator ready.'); connected = false; refresh(); return; }
+    if (!navigator.requestMIDIAccess) { pill($('conn-status'), 'bad', 'This browser has no Web MIDI. Use Chrome or Edge on a computer.'); return; }
+    try {
+      midi = await navigator.requestMIDIAccess({ sysex: true });
+      midi.onstatechange = () => { if (!busy) fillPorts(); };
+      log('MIDI access granted (SysEx allowed).', 'ok');
+      fillPorts();
+    } catch (e) { pill($('conn-status'), 'bad', 'MIDI access was blocked. Allow MIDI (with SysEx) for this site in the address bar, then try again.'); log(String(e), 'err'); }
+  });
+  $('btn-rescan').addEventListener('click', () => midi && fillPorts());
+  $('sim').addEventListener('change', () => { connected = false; refresh(); });
+  $('in').addEventListener('change', () => { connected = false; refresh(); });
+  $('out').addEventListener('change', () => { connected = false; refresh(); });
+
+  function newSession() {
+    session = new C.Session(makePort(), {
+      log, timeScale: 1,
+      progress: (p) => {
+        $('bar').style.width = (p.total ? (100 * p.done / p.total) : 0).toFixed(1) + '%';
+        $('prog').textContent = p.label;
+      },
+    });
+    return session;
+  }
+
+  $('btn-test').addEventListener('click', async () => {
+    try {
+      busy = true; refresh(); log('Asking the pedal who it is (writes nothing)…');
+      const id = await newSession().identify();
+      connected = true;
+      pill($('conn-status'), 'ok', `Connected: MS-70CDR (device id ${hex(id)})`);
+      log(`Pedal answered, device id ${hex(id)}.`, 'ok');
+    } catch (e) { connected = false; pill($('conn-status'), 'bad', e.message); log(e.message, 'err'); }
+    finally { busy = false; refresh(); }
+  });
+
+  // ---------------------------------------------------------------- update
+  function refresh() {
+    const fileOk = res && (resOfficial || $('modified-ok').checked);
+    const linkOk = $('sim').checked || connected;
+    $('btn-go').disabled = busy || !fileOk || !linkOk || !$('understand').checked;
+    $('btn-test').disabled = busy; $('btn-rescan').disabled = busy; $('btn-midi').disabled = busy;
+    $('write-boot').disabled = busy;
+  }
+  ['modified-ok', 'understand'].forEach((id) => $(id).addEventListener('change', refresh));
+  window.addEventListener('beforeunload', (e) => { if (busy) { e.preventDefault(); e.returnValue = ''; } });
+
+  $('btn-go').addEventListener('click', async () => {
+    busy = true; refresh(); $('btn-stop').hidden = false;
+    const t0 = Date.now();
+    try {
+      const s = $('sim').checked ? newSession() : (session || newSession());
+      if ($('sim').checked) s.ts = 0.02;
+      log(`Starting update${$('write-boot').checked ? ' (including boot code)' : ' (boot code left as is)'}.`);
+      await s.update(res, { writeBoot: $('write-boot').checked });
+      pill($('conn-status'), 'ok', 'Update finished. Unplug the pedal, then power it on normally.');
+      log(`Done in ${Math.round((Date.now() - t0) / 1000)} s.`, 'ok');
+    } catch (e) {
+      log('Update failed: ' + e.message, 'err');
+      log('Keep the pedal in update mode and run the update again. The boot code was ' + ($('write-boot').checked ? 'possibly being rewritten; if the pedal no longer enters update mode, restore it with a flash programmer.' : 'not touched, so update mode still works.'), 'warn');
+      $('prog').textContent = 'Failed: ' + e.message;
+    } finally { busy = false; connected = false; $('btn-stop').hidden = true; refresh(); }
+  });
+  $('btn-stop').addEventListener('click', () => { if (session) session.aborted = true; log('Stopping after the current message…', 'warn'); });
+  refresh();
+})();
+</script>
+</body>
+</html>
