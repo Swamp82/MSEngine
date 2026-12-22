@@ -4,21 +4,27 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MS-70CDR web flasher</title>
-<meta name="description" content="Update a Zoom MS-70CDR over USB-MIDI from the browser, using your own copy of Zoom's official updater.">
+<meta name="description" content="Update a Zoom MS-70CDR over USB-MIDI from the browser, with Zoom's firmware or MIDISTOMP, using your own copy of Zoom's official updater.">
 <style>
   :root {
     --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1f; --muted: #5f6368; --line: #dcdad5;
     --accent: #2f5bd3; --accent-ink: #ffffff; --ok: #1e7a3c; --warn: #9a6200; --bad: #b3261e;
-    --code: #f0efeb; --bar: #e6e4df;
+    --code: #f0efeb; --bar: #e6e4df; --pick: #eef2fd;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       --bg: #141416; --panel: #1d1d21; --ink: #ececef; --muted: #a0a3ab; --line: #34343a;
       --accent: #7c9cff; --accent-ink: #0d1020; --ok: #5cc98a; --warn: #e3b14f; --bad: #ff8a80;
-      --code: #26262b; --bar: #2c2c32;
+      --code: #26262b; --bar: #2c2c32; --pick: #23283a;
     }
   }
+  :root[data-theme="dark"] {
+    --bg: #141416; --panel: #1d1d21; --ink: #ececef; --muted: #a0a3ab; --line: #34343a;
+    --accent: #7c9cff; --accent-ink: #0d1020; --ok: #5cc98a; --warn: #e3b14f; --bad: #ff8a80;
+    --code: #26262b; --bar: #2c2c32; --pick: #23283a;
+  }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
   main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
   h1 { font-size: 1.6rem; margin: 0 0 4px; }
@@ -29,7 +35,7 @@
   p { margin: 0 0 10px; }
   ol, ul { margin: 0 0 10px; padding-left: 22px; }
   .muted { color: var(--muted); font-size: .92rem; }
-  .drop { border: 2px dashed var(--line); border-radius: 10px; padding: 22px; text-align: center; cursor: pointer; }
+  .drop { display: block; border: 2px dashed var(--line); border-radius: 10px; padding: 22px; text-align: center; cursor: pointer; }
   .drop.over { border-color: var(--accent); }
   .drop input { display: none; }
   button { font: inherit; border: 0; border-radius: 8px; padding: 10px 16px; background: var(--accent); color: var(--accent-ink); font-weight: 600; cursor: pointer; }
@@ -39,12 +45,21 @@
   select { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); min-width: 0; max-width: 100%; }
   label.check { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; }
   label.check input { margin-top: 4px; flex: none; }
+  .choice { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 0 0 10px; cursor: pointer; }
+  .choice:has(input:checked) { border-color: var(--accent); background: var(--pick); }
+  .choice:has(input:disabled) { opacity: .55; cursor: not-allowed; }
+  .choice input { margin-top: 5px; flex: none; }
+  .choice b { display: block; }
+  .indent { margin-left: 26px; }
   .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .85rem; font-weight: 600; border: 1px solid currentColor; }
   .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
   .bar { height: 12px; background: var(--bar); border-radius: 6px; overflow: hidden; margin: 10px 0 6px; }
   .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .15s; }
   pre#log { background: var(--code); border-radius: 8px; padding: 12px; font: 12.5px/1.45 ui-monospace, Consolas, monospace; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 10px 0 0; }
+  ul.plan { list-style: none; padding: 0; margin: 6px 0 10px; font: 13px/1.6 ui-monospace, Consolas, monospace; }
+  ul.plan li.skip { color: var(--muted); text-decoration: line-through; }
   code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size: .9em; }
+  .credit { border-left: 3px solid var(--accent); padding: 4px 0 4px 12px; margin: 6px 0 0; }
   details summary { cursor: pointer; color: var(--muted); }
   footer { color: var(--muted); font-size: .85rem; margin-top: 24px; }
   a { color: var(--accent); }
@@ -55,22 +70,38 @@
   <h1>MS-70CDR web flasher</h1>
   <p class="sub">Update a Zoom MultiStomp MS-70CDR over USB from Chrome or Edge, without installing anything. Unofficial and not affiliated with Zoom. You use it at your own risk.</p>
 
-  <section id="s-file">
+  <section>
     <h2><span class="num">1</span>Load Zoom's updater</h2>
-    <p>Download <b>MS-70CDR Version 2.10 Firmware (Win)</b> from <a href="https://zoomcorp.com/en/us/multi-effects/multistomp-pedals/ms-70cdr/ms-70cdr-support/" target="_blank" rel="noopener">Zoom's support page</a>, unzip it, and drop <code>ZOOM MS-70CDR v2.10 Updater.exe</code> here. Nothing is uploaded; the firmware is read inside your browser.</p>
+    <p>Download <b>MS-70CDR Version 2.10 Firmware (Win)</b> from <a href="https://zoomcorp.com/en/us/multi-effects/multistomp-pedals/ms-70cdr/ms-70cdr-support/" target="_blank" rel="noopener">Zoom's support page</a>, then drop the <code>.zip</code> here as it is (or the <code>Updater.exe</code> inside it). Nothing is uploaded; everything happens in your browser.</p>
     <label class="drop" id="drop">
-      <input type="file" id="file" accept=".exe">
-      <span id="drop-text">Drop the updater .exe here, or click to choose it</span>
+      <input type="file" id="file" accept=".zip,.exe">
+      <span id="drop-text">Drop MS-70CDR_v2.10_Win_E.zip here, or click to choose it</span>
     </label>
     <div id="file-status" class="row"></div>
-    <label class="check" id="modified-wrap" hidden>
-      <input type="checkbox" id="modified-ok">
-      <span>This is not Zoom's original 2.10 updater (for example a MIDISTOMP build). Its layout matches the MS-70CDR, and I accept the risk of flashing modified firmware.</span>
+    <label class="check" id="custom-wrap" hidden>
+      <input type="checkbox" id="custom-ok">
+      <span>This is not Zoom's original 2.10 updater. Its layout matches the MS-70CDR, and I accept the risk of flashing its firmware as it is.</span>
     </label>
   </section>
 
-  <section id="s-connect">
-    <h2><span class="num">2</span>Connect the pedal in update mode</h2>
+  <section>
+    <h2><span class="num">2</span>Choose the firmware</h2>
+    <label class="choice"><input type="radio" name="fw" value="stock" checked>
+      <span><b>Zoom stock 2.10</b><span class="muted">The official firmware, as in Zoom's updater.</span></span></label>
+    <label class="choice"><input type="radio" name="fw" value="midistomp" id="fw-ms">
+      <span><b>MIDISTOMP V2.0.5</b><span class="muted">Custom firmware by Luca: effect routing, looper, Perform mode, full MIDI control. Built here from Zoom's updater with Luca's own builder. Your installed effects and the boot code are not touched.</span></span></label>
+    <label class="check indent" id="oc-wrap" hidden><input type="checkbox" id="oc">
+      <span>408 MHz overclock build (optional, from the same builder). Leave this off if you're unsure.</span></label>
+    <div class="credit muted" id="ms-credit" hidden>
+      MIDISTOMP is made by <b>Luca</b> (<a href="https://github.com/matujuice" target="_blank" rel="noopener">@matujuice</a>), MIT licence:
+      <a href="https://github.com/matujuice/zoom-ms-midistomp" target="_blank" rel="noopener">github.com/matujuice/zoom-ms-midistomp</a>.
+      This page downloads his builder from his GitHub at commit <code id="ms-commit"></code> and runs it unmodified, so the result is the same as his MIDISTOMP-builder program. Read his <a href="https://github.com/matujuice/zoom-ms-midistomp#readme" target="_blank" rel="noopener">user guide</a>; for MIDISTOMP problems, use <a href="https://github.com/matujuice/zoom-ms-midistomp/issues" target="_blank" rel="noopener">his issues page</a>.
+    </div>
+    <div id="fw-status" class="row"></div>
+  </section>
+
+  <section>
+    <h2><span class="num">3</span>Connect the pedal in update mode</h2>
     <ol>
       <li>Remove the batteries and the power adapter. The pedal must be powered from USB only.</li>
       <li>Hold <b>both cursor keys</b> (up and down), then plug in the USB cable.</li>
@@ -90,9 +121,11 @@
     <div id="conn-status" class="row"></div>
   </section>
 
-  <section id="s-flash">
-    <h2><span class="num">3</span>Update</h2>
-    <label class="check">
+  <section>
+    <h2><span class="num">4</span>Update</h2>
+    <p class="muted" id="plan-title">Steps that will run:</p>
+    <ul class="plan" id="plan"><li class="skip">Load the updater first.</li></ul>
+    <label class="check" id="boot-wrap">
       <input type="checkbox" id="write-boot">
       <span><b>Also rewrite the boot code</b> (steps 2–3 of Zoom's updater). Leave this off unless you know you need it. The boot code is what lets the pedal enter update mode; if the update is interrupted while it is being written, the pedal can only be recovered with a flash programmer.</span>
     </label>
@@ -111,52 +144,95 @@
 
   <details>
     <summary>How it works</summary>
-    <p class="muted">Zoom's Windows updater sends the firmware to the pedal as MIDI SysEx messages. This page does the same through Web MIDI. It reads the four firmware parts out of the updater's resources, checks them against the SHA-256 hashes of the official 2.10 release, then runs Zoom's nine-step sequence: each flash area is erased, then written in 2048-byte blocks. Every block carries a CRC-32 and is acknowledged by the pedal, and blocks are resent up to 6 times. See <a href="PROTOCOL.md">PROTOCOL.md</a>.</p>
+    <p class="muted">Zoom's updater sends the firmware to the pedal as MIDI SysEx messages. This page does the same through Web MIDI. It reads the firmware parts and the list of flash steps from the updater, checks them against known SHA-256 hashes, then erases and writes each area in 2048-byte blocks. Every block carries a CRC-32 and is acknowledged by the pedal, and blocks are resent up to 6 times. See <a href="PROTOCOL.md">PROTOCOL.md</a>.</p>
   </details>
-  <footer>No Zoom firmware is hosted here. Zoom and MultiStomp are trademarks of Zoom Corporation.</footer>
+  <footer>No Zoom or MIDISTOMP files are hosted here. Zoom and MultiStomp are trademarks of Zoom Corporation. MIDISTOMP © Luca (matujuice), MIT licence.</footer>
 </main>
 
 <script src="core.js"></script>
+<script src="midistomp.js"></script>
 <script>
 (() => {
   'use strict';
-  const C = window.ZoomCore;
+  const C = window.ZoomCore, M = window.Midistomp;
   const $ = (id) => document.getElementById(id);
   const hex = (n) => '0x' + n.toString(16);
-  let res = null, resOfficial = false, midi = null, session = null, busy = false, connected = false;
+  // stock = { exe, official }, plan = { name, res, steps, allowedIds, verified, kind }
+  let stock = null, plan = null, midi = null, session = null, busy = false, connected = false, buildToken = 0;
+  $('ms-commit').textContent = M.COMMIT.slice(0, 7);
 
   // ---------------------------------------------------------------- log
   function log(text, level) {
-    const t = new Date().toLocaleTimeString();
     const line = document.createElement('span');
     if (level) line.className = level === 'ok' ? 'ok' : level === 'warn' ? 'warn' : 'bad';
-    line.textContent = `[${t}] ${text}\n`;
+    line.textContent = `[${new Date().toLocaleTimeString()}] ${text}\n`;
     $('log').appendChild(line);
     $('log').scrollTop = $('log').scrollHeight;
   }
-  function pill(el, cls, text) { el.innerHTML = ''; const s = document.createElement('span'); s.className = 'pill ' + cls; s.textContent = text; el.appendChild(s); }
+  function pill(el, cls, text) { el.innerHTML = ''; if (!text) return; const s = document.createElement('span'); s.className = 'pill ' + cls; s.textContent = text; el.appendChild(s); }
+  const fw = () => document.querySelector('input[name=fw]:checked').value;
 
   // ---------------------------------------------------------------- file
   async function loadFile(f) {
-    res = null; resOfficial = false; $('modified-wrap').hidden = true; $('modified-ok').checked = false;
+    stock = null; plan = null; $('custom-wrap').hidden = true; $('custom-ok').checked = false;
     $('drop-text').textContent = f.name;
     try {
-      const r = C.extractBinResources(new Uint8Array(await f.arrayBuffer()));
-      const problems = C.checkLayout(r);
+      let bytes = new Uint8Array(await f.arrayBuffer());
+      const inner = await C.exeFromZip(bytes);
+      if (inner) { bytes = inner; log('Took the updater .exe out of the zip.'); }
+      const res = C.extractBinResources(bytes);
+      const problems = C.checkLayout(res);
       if (problems.length) throw new Error(problems.join('; '));
-      let same = 0;
-      for (const id of Object.keys(C.OFFICIAL_SHA256)) if ((await C.sha256hex(r[id])) === C.OFFICIAL_SHA256[id]) same++;
-      res = r; resOfficial = same === 4;
-      if (resOfficial) { pill($('file-status'), 'ok', "Verified: Zoom's official MS-70CDR 2.10 firmware"); log('Updater verified: all 4 firmware parts match the official 2.10 hashes.', 'ok'); }
-      else { pill($('file-status'), 'warn', `Modified firmware (${same}/4 parts match the official release)`); $('modified-wrap').hidden = false; log(`Updater layout OK but ${4 - same} part(s) differ from the official 2.10 release.`, 'warn'); }
+      C.readStepTable(bytes);
+      const sha = await C.sha256hex(bytes);
+      const official = sha === C.OFFICIAL_EXE_SHA256;
+      const prebuilt = official ? null : await M.identify(bytes);
+      stock = { exe: bytes, official, sha, prebuilt };
+      if (official) { pill($('file-status'), 'ok', "Verified: Zoom's official MS-70CDR 2.10 updater"); log('Updater verified (official 2.10).', 'ok'); }
+      else if (prebuilt) { pill($('file-status'), 'ok', 'Verified: MIDISTOMP V2.0.5 updater from Luca\'s builder'); log('This is an updater from the MIDISTOMP builder (verified).', 'ok'); }
+      else { pill($('file-status'), 'warn', 'Not the official 2.10 updater'); $('custom-wrap').hidden = false; log('The updater layout is valid, but it is not the official 2.10 file.', 'warn'); }
     } catch (e) { pill($('file-status'), 'bad', e.message); log(e.message, 'err'); }
-    refresh();
+    await choose();
   }
   const drop = $('drop');
   $('file').addEventListener('change', (e) => e.target.files[0] && loadFile(e.target.files[0]));
   drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
   drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); e.dataTransfer.files[0] && loadFile(e.dataTransfer.files[0]); });
+
+  // ---------------------------------------------------------------- firmware choice
+  function planFrom(exe, name, kind, allowedIds, verified) {
+    return { name, kind, res: C.extractBinResources(exe), steps: C.readStepTable(exe), allowedIds, verified };
+  }
+  async function choose() {
+    const token = ++buildToken;
+    const ms = fw() === 'midistomp';
+    $('oc-wrap').hidden = !ms; $('ms-credit').hidden = !ms;
+    plan = null; connected = false; render();
+    if (!stock) { pill($('fw-status'), 'muted', ''); return; }
+    try {
+      if (!ms) {
+        if (stock.prebuilt) { plan = planFrom(stock.exe, `MIDISTOMP V2.0.5${stock.prebuilt === '408f' ? ' (408 MHz overclock)' : ''} (pre-built updater)`, 'midistomp', M.ALLOWED_IDS, true); pill($('fw-status'), 'ok', 'Using the MIDISTOMP updater you loaded.'); }
+        else { plan = planFrom(stock.exe, stock.official ? 'Zoom stock 2.10' : 'Custom updater', 'stock', C.ALLOWED_DEVICE_IDS, stock.official); pill($('fw-status'), stock.official ? 'ok' : 'warn', stock.official ? 'Ready: Zoom stock 2.10' : 'Ready: custom updater (tick the box in step 1)'); }
+      } else {
+        if (!stock.official) throw new Error("MIDISTOMP is built from Zoom's official 2.10 updater only. Load Zoom's original .zip or .exe.");
+        busy = true; render();
+        pill($('fw-status'), 'muted', 'Building MIDISTOMP… (first time takes about a minute)');
+        const oc = $('oc').checked ? '408f' : false;
+        const out = await M.build(stock.exe, { overclock: oc, log });
+        if (token !== buildToken) return;
+        if (!out.verified) throw new Error(`The built updater does not match Luca's builder output (sha256 ${out.sha.slice(0, 12)}…). Not flashing it.`);
+        plan = planFrom(out.exe, `MIDISTOMP V2.0.5${oc ? ' (408 MHz overclock)' : ''}`, 'midistomp', M.ALLOWED_IDS, true);
+        pill($('fw-status'), 'ok', `Ready: ${plan.name} (identical to Luca's builder output)`);
+        log(`${plan.name} built and verified.`, 'ok');
+      }
+    } catch (e) {
+      if (token !== buildToken) return;
+      plan = null; pill($('fw-status'), 'bad', e.message); log(e.message, 'err');
+    } finally { if (token === buildToken) { busy = false; render(); } }
+  }
+  document.querySelectorAll('input[name=fw]').forEach((r) => r.addEventListener('change', choose));
+  $('oc').addEventListener('change', choose);
 
   // ---------------------------------------------------------------- MIDI
   function fillPorts() {
@@ -168,13 +244,11 @@
     };
     fill($('in'), [...midi.inputs.values()]); fill($('out'), [...midi.outputs.values()]);
     $('ports').hidden = false;
-    const n = $('in').options.length;
-    if (!n) pill($('conn-status'), 'warn', 'No MIDI devices found. Plug the pedal in (update mode), then press Rescan.');
+    if (!$('in').options.length) pill($('conn-status'), 'warn', 'No MIDI devices found. Plug the pedal in (update mode), then press Rescan.');
     else if (!/zoom|ms series/i.test($('in').selectedOptions[0].textContent)) pill($('conn-status'), 'warn', '"ZOOM MS Series" not found. Check the cable and update mode, then Rescan.');
     else pill($('conn-status'), 'muted', 'Found ZOOM MS Series. Press Test connection.');
-    connected = false; refresh();
+    connected = false; render();
   }
-
   function makePort() {
     if ($('sim').checked) return C.simulatorPort({ log: (m) => log(m, 'warn') });
     const input = midi.inputs.get($('in').value), output = midi.outputs.get($('out').value);
@@ -183,9 +257,8 @@
     input.onmidimessage = (e) => handler(e.data);
     return { send: (b) => output.send(b), onMessage: (h) => { handler = h; } };
   }
-
   $('btn-midi').addEventListener('click', async () => {
-    if ($('sim').checked) { pill($('conn-status'), 'ok', 'Simulator ready.'); connected = false; refresh(); return; }
+    if ($('sim').checked) { pill($('conn-status'), 'ok', 'Simulator ready.'); render(); return; }
     if (!navigator.requestMIDIAccess) { pill($('conn-status'), 'bad', 'This browser has no Web MIDI. Use Chrome or Edge on a computer.'); return; }
     try {
       midi = await navigator.requestMIDIAccess({ sysex: true });
@@ -195,61 +268,70 @@
     } catch (e) { pill($('conn-status'), 'bad', 'MIDI access was blocked. Allow MIDI (with SysEx) for this site in the address bar, then try again.'); log(String(e), 'err'); }
   });
   $('btn-rescan').addEventListener('click', () => midi && fillPorts());
-  $('sim').addEventListener('change', () => { connected = false; refresh(); });
-  $('in').addEventListener('change', () => { connected = false; refresh(); });
-  $('out').addEventListener('change', () => { connected = false; refresh(); });
+  ['sim', 'in', 'out'].forEach((id) => $(id).addEventListener('change', () => { connected = false; render(); }));
 
   function newSession() {
     session = new C.Session(makePort(), {
-      log, timeScale: 1,
-      progress: (p) => {
-        $('bar').style.width = (p.total ? (100 * p.done / p.total) : 0).toFixed(1) + '%';
-        $('prog').textContent = p.label;
-      },
+      log, timeScale: $('sim').checked ? 0.02 : 1, allowedIds: plan ? plan.allowedIds : C.ALLOWED_DEVICE_IDS,
+      progress: (p) => { $('bar').style.width = (p.total ? (100 * p.done / p.total) : 0).toFixed(1) + '%'; $('prog').textContent = p.label; },
     });
     return session;
   }
-
   $('btn-test').addEventListener('click', async () => {
     try {
-      busy = true; refresh(); log('Asking the pedal who it is (writes nothing)…');
+      busy = true; render(); log('Asking the pedal who it is (writes nothing)…');
       const id = await newSession().identify();
       connected = true;
-      pill($('conn-status'), 'ok', `Connected: MS-70CDR (device id ${hex(id)})`);
+      pill($('conn-status'), 'ok', `Connected: device id ${hex(id)}`);
       log(`Pedal answered, device id ${hex(id)}.`, 'ok');
     } catch (e) { connected = false; pill($('conn-status'), 'bad', e.message); log(e.message, 'err'); }
-    finally { busy = false; refresh(); }
+    finally { busy = false; render(); }
   });
 
   // ---------------------------------------------------------------- update
-  function refresh() {
-    const fileOk = res && (resOfficial || $('modified-ok').checked);
+  function stepsToRun() {
+    if (!plan) return [];
+    return plan.steps.map((s) => ({ ...s, run: s.op !== 'skip' && (!s.boot || (plan.kind === 'stock' && $('write-boot').checked)) }));
+  }
+  function render() {
+    const ul = $('plan'); ul.innerHTML = '';
+    const steps = stepsToRun();
+    if (!steps.length) { const li = document.createElement('li'); li.className = 'skip'; li.textContent = 'Load the updater first.'; ul.appendChild(li); }
+    steps.forEach((s, i) => {
+      const li = document.createElement('li'); if (!s.run) li.className = 'skip';
+      li.textContent = `${i + 1}. ${s.op === 'skip' ? 'skip ' : s.op === 'erase' ? 'erase' : 'write'} ${s.what.padEnd(18)} 0x${s.addr.toString(16).padStart(6, '0')} +0x${s.size.toString(16)}`;
+      ul.appendChild(li);
+    });
+    $('plan-title').textContent = plan ? `Steps that will run for ${plan.name} (crossed out = skipped):` : 'Steps that will run:';
+    $('boot-wrap').hidden = !plan || plan.kind !== 'stock';
+    const fileOk = plan && (plan.verified || $('custom-ok').checked);
     const linkOk = $('sim').checked || connected;
     $('btn-go').disabled = busy || !fileOk || !linkOk || !$('understand').checked;
-    $('btn-test').disabled = busy; $('btn-rescan').disabled = busy; $('btn-midi').disabled = busy;
-    $('write-boot').disabled = busy;
+    ['btn-test', 'btn-rescan', 'btn-midi', 'write-boot', 'oc', 'file'].forEach((id) => { $(id).disabled = busy; });
+    document.querySelectorAll('input[name=fw]').forEach((r) => { r.disabled = busy; });
   }
-  ['modified-ok', 'understand'].forEach((id) => $(id).addEventListener('change', refresh));
+  ['custom-ok', 'understand', 'write-boot'].forEach((id) => $(id).addEventListener('change', render));
   window.addEventListener('beforeunload', (e) => { if (busy) { e.preventDefault(); e.returnValue = ''; } });
 
   $('btn-go').addEventListener('click', async () => {
-    busy = true; refresh(); $('btn-stop').hidden = false;
-    const t0 = Date.now();
+    busy = true; render(); $('btn-stop').hidden = false;
+    const t0 = Date.now(), writeBoot = plan.kind === 'stock' && $('write-boot').checked;
     try {
       const s = $('sim').checked ? newSession() : (session || newSession());
-      if ($('sim').checked) s.ts = 0.02;
-      log(`Starting update${$('write-boot').checked ? ' (including boot code)' : ' (boot code left as is)'}.`);
-      await s.update(res, { writeBoot: $('write-boot').checked });
+      s.allowedIds = plan.allowedIds;
+      log(`Starting update: ${plan.name}${writeBoot ? ', including boot code' : ', boot code left as is'}.`);
+      await s.update(plan.res, { steps: plan.steps, writeBoot });
       pill($('conn-status'), 'ok', 'Update finished. Unplug the pedal, then power it on normally.');
       log(`Done in ${Math.round((Date.now() - t0) / 1000)} s.`, 'ok');
     } catch (e) {
       log('Update failed: ' + e.message, 'err');
-      log('Keep the pedal in update mode and run the update again. The boot code was ' + ($('write-boot').checked ? 'possibly being rewritten; if the pedal no longer enters update mode, restore it with a flash programmer.' : 'not touched, so update mode still works.'), 'warn');
+      log(writeBoot ? 'The boot code was possibly being rewritten. If the pedal no longer enters update mode, restore it with a flash programmer.'
+                    : 'The boot code was not touched, so update mode still works: keep the pedal in update mode and run the update again.', 'warn');
       $('prog').textContent = 'Failed: ' + e.message;
-    } finally { busy = false; connected = false; $('btn-stop').hidden = true; refresh(); }
+    } finally { busy = false; connected = false; $('btn-stop').hidden = true; render(); }
   });
   $('btn-stop').addEventListener('click', () => { if (session) session.aborted = true; log('Stopping after the current message…', 'warn'); });
-  refresh();
+  render();
 })();
 </script>
 </body>

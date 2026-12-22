@@ -68,6 +68,14 @@ Timing and retries: an erase waits up to 30 s for its status. Each write block w
 On a timeout, or on a status other than 0 or 0xFF, the message is resent after 100 ms, up to 6
 attempts in all. Status 0xFF aborts at once.
 
+## Independent confirmation
+
+Luca's MIDISTOMP project captured the same protocol on the USB bus (its
+[`docs/dev/flash-protocol.md`](https://github.com/matujuice/zoom-ms-midistomp/blob/master/docs/dev/flash-protocol.md)):
+the same messages, packing and CRC, and the same 2048-byte blocks. It also shows that a bad CRC
+gets status `08` and a resend then succeeds. MIDISTOMP updaters set skipped steps to type 0,
+which this flasher reads from the updater's own step table.
+
 ## Notes
 
 - Step 1 erases the sector holding the main firmware's `2.10` tag first. A half-finished update

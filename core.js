@@ -92,6 +92,35 @@
     return res;
   }
 
+  /**
+   * Reads the updater's own step table (16-byte entries: type, addr, size, resource).
+   * type 1 = erase, 2 = write, 0 = skip (used by MIDISTOMP builds). Located like
+   * MIDISTOMP's flash.find_script: around the "write main OS" entry.
+   */
+  function readStepTable(buf) {
+    const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    const at = (o) => [0, 4, 8, 12].map((k) => dv.getUint32(o + k, true));
+    const isStep = (o) => { const [t, a, n] = at(o); return t <= 2 && a < 0x400000 && n <= 0x400000; };
+    let pos = -1;
+    for (let o = 0; o + 16 <= u8.length; o += 4) {
+      const [t, a, n, r] = at(o);
+      if (t === 2 && a === 0x40000 && n === 0xb0000 && r === 129) { pos = o; break; }
+    }
+    if (pos < 0) throw new Error('Not a valid Zoom updater: flash step table not found');
+    let start = pos;
+    while (start >= 16 && isStep(start - 16)) start -= 16;
+    const steps = [];
+    for (let o = start; o + 16 <= u8.length && isStep(o); o += 16) {
+      const [t, a, n, r] = at(o);
+      const what = a < 0x40000 ? 'boot code' : a === 0xef000 ? 'version tag sector' : a === 0x3fd000 ? 'system data'
+        : a === 0xf0000 ? 'effects' : a === 0x40000 ? 'main firmware' : 'area 0x' + a.toString(16);
+      steps.push({ op: t === 1 ? 'erase' : t === 2 ? 'write' : 'skip', addr: a, size: n, res: t === 2 ? r : undefined,
+                   boot: a < 0x40000, what });
+    }
+    return steps;
+  }
+
   /** Checks that the resources fit the MS-70CDR flash layout. Returns list of problems. */
   function checkLayout(res) {
     const problems = [];
@@ -161,8 +190,8 @@
    * log(text, level), progress({step, stepTotal, done, total, label})
    */
   class Session {
-    constructor(port, { log = () => {}, progress = () => {}, timeScale = 1 } = {}) {
-      this.port = port; this.log = log; this.progress = progress; this.ts = timeScale;
+    constructor(port, { log = () => {}, progress = () => {}, timeScale = 1, allowedIds = ALLOWED_DEVICE_IDS } = {}) {
+      this.port = port; this.log = log; this.progress = progress; this.ts = timeScale; this.allowedIds = allowedIds;
       this.dev = null; this.status = null; this.waiter = null; this.aborted = false;
       port.onMessage((m) => this._rx(m));
     }
@@ -200,7 +229,7 @@
       if (!(await this._wait(p, 30000))) throw new Error('No answer from the pedal (identity request timed out).');
       const id = this.reportedDev;
       this.log(`Identity reply: ${this.idBytes.map((b) => b.toString(16).padStart(2, '0')).join(' ')}`);
-      if (!ALLOWED_DEVICE_IDS.includes(id)) throw new Error(`Device id 0x${id.toString(16)} is not an MS-70CDR (expected 0x57 or 0x61).`);
+      if (!this.allowedIds.includes(id)) throw new Error(`Device id 0x${id.toString(16)} is not accepted by this updater (expected ${this.allowedIds.map((x) => '0x' + x.toString(16)).join(', ')}).`);
       this.dev = id;
       return id;
     }
@@ -236,10 +265,16 @@
       }
     }
 
-    /** Full update. res = BIN resources. opts.writeBoot = include steps 2-3. */
-    async update(res, { writeBoot = false } = {}) {
+    /**
+     * Full update. res = BIN resources; steps = the updater's step table (default: stock).
+     * Skip entries are dropped; boot code steps run only with writeBoot.
+     */
+    async update(res, { writeBoot = false, steps: table = STEPS } = {}) {
       if (this.dev === null) await this.identify();
-      const steps = STEPS.filter((s) => writeBoot || !s.boot);
+      const steps = table.filter((s) => s.op !== 'skip' && (writeBoot || !s.boot));
+      for (const s of steps) {
+        if (s.op === 'write' && (!res[s.res] || res[s.res].length < s.size)) throw new Error(`Firmware part ${s.res} is missing or too short.`);
+      }
       // Begin: pedal answers status 0 (ready), 0x0B (not in update mode) or 0xFF.
       const p = this._arm();
       this._send(msg.begin(this.dev));
@@ -257,7 +292,7 @@
         this.progress({ step: i + 1, stepTotal: steps.length, done: doneBefore, total, label });
         if (s.op === 'erase') await this._erase(s.addr, s.size);
         else {
-          await this._write(s.addr, res[s.res], (d) =>
+          await this._write(s.addr, res[s.res].subarray(0, s.size), (d) =>
             this.progress({ step: i + 1, stepTotal: steps.length, done: doneBefore + d, total, label: `${label}  ${d} / ${s.size}` }));
           doneBefore += s.size;
         }
@@ -302,6 +337,38 @@
     };
   }
 
+  // -------------------------------------------------------------------- zip
+  /** Returns the updater .exe from Zoom's download .zip, or null if the file is not a zip. */
+  async function exeFromZip(buf) {
+    const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    if (u8.length < 22 || dv.getUint32(0, true) !== 0x04034b50) return null;
+    let eocd = -1;
+    for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw new Error('Damaged zip file.');
+    let p = dv.getUint32(eocd + 16, true);
+    const n = dv.getUint16(eocd + 10, true);
+    for (let i = 0; i < n; i++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('Damaged zip file.');
+      const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+      const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+      const lho = dv.getUint32(p + 42, true);
+      const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nlen));
+      p += 46 + nlen + xlen + clen;
+      if (!/Updater\.exe$/i.test(name) || name.includes('__MACOSX')) continue;
+      const start = lho + 30 + dv.getUint16(lho + 26, true) + dv.getUint16(lho + 28, true);
+      const data = u8.subarray(start, start + csize);
+      if (method === 0) return data.slice();
+      if (method !== 8) throw new Error('Unsupported zip compression.');
+      if (typeof DecompressionStream !== 'undefined') {
+        const s = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        return new Uint8Array(await new Response(s).arrayBuffer());
+      }
+      return new Uint8Array(require('zlib').inflateRawSync(data));
+    }
+    throw new Error('No "… Updater.exe" inside this zip. Use the Windows download (…_Win_E.zip).');
+  }
+
   // ------------------------------------------------------------------ utils
   async function sha256hex(u8) {
     const c = (typeof crypto !== 'undefined' && crypto.subtle) ? crypto : require('crypto').webcrypto;
@@ -309,7 +376,8 @@
     return Array.from(new Uint8Array(h)).map((b) => b.toString(16).padStart(2, '0')).join('');
   }
 
-  const api = { STEPS, BLOCK, OFFICIAL_SHA256, ALLOWED_DEVICE_IDS, extractBinResources, checkLayout,
+  const OFFICIAL_EXE_SHA256 = '7b39a612537f86a24a08fff6972f7b615a9a1dbb6b18905f71174d3556d01829';
+  const api = { STEPS, BLOCK, OFFICIAL_SHA256, OFFICIAL_EXE_SHA256, ALLOWED_DEVICE_IDS, extractBinResources, readStepTable, checkLayout, exeFromZip,
                 pack7, crc32raw, msg, Session, simulatorPort, sha256hex };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ZoomCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

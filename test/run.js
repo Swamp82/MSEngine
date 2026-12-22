@@ -21,4 +21,30 @@ const assert = (c, m) => { if (!c) { console.error('FAIL', m); process.exit(1); 
   const p2 = C.simulatorPort(); p2.flash.fill(0xaa, 0, 0x40000);
   await new C.Session(p2, { timeScale: 0.01 }).update(res);
   assert(p2.flash.subarray(0, 0x40000).every((b) => b === 0xaa), 'boot code untouched by default');
+
+  // step table read from the stock updater equals the built-in table
+  const table = C.readStepTable(fs.readFileSync(exe));
+  assert(JSON.stringify(table.map((s) => [s.op, s.addr, s.size, s.res ?? null])) ===
+         JSON.stringify(C.STEPS.map((s) => [s.op, s.addr, s.size, s.res ?? null])), 'stock step table read from the .exe');
+
+  // optional: Zoom's .zip and a MIDISTOMP-built updater
+  for (const extra of process.argv.slice(3)) {
+    const buf = fs.readFileSync(extra);
+    if (extra.endsWith('.zip')) {
+      const inner = await C.exeFromZip(buf);
+      assert((await C.sha256hex(inner)) === C.OFFICIAL_EXE_SHA256, 'updater extracted from Zoom .zip');
+      continue;
+    }
+    const steps = C.readStepTable(buf);
+    console.log('     MIDISTOMP steps:', steps.map((s) => `${s.op} 0x${s.addr.toString(16)}`).join(', '));
+    const live = steps.filter((s) => s.op !== 'skip');
+    assert(live.every((s) => !s.boot && s.addr !== 0xf0000), 'MIDISTOMP updater skips boot code and effects');
+    const r2 = C.extractBinResources(buf);
+    const p3 = C.simulatorPort(); p3.flash.fill(0xaa);
+    await new C.Session(p3, { timeScale: 0.01 }).update(r2, { steps });
+    assert(Buffer.compare(Buffer.from(p3.flash.subarray(0x40000, 0xf0000)), Buffer.from(r2[129])) === 0, 'MIDISTOMP OS written');
+    assert(Buffer.compare(Buffer.from(p3.flash.subarray(0x3fd000, 0x400000)), Buffer.from(r2[133])) === 0, 'MIDISTOMP BIN/133 written');
+    assert(p3.flash.subarray(0, 0x40000).every((b) => b === 0xaa) && p3.flash.subarray(0xf0000, 0x3b7000).every((b) => b === 0xaa),
+           'boot code and effects left as they were');
+  }
 })();
