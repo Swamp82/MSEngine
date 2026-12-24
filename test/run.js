@@ -22,6 +22,16 @@ const assert = (c, m) => { if (!c) { console.error('FAIL', m); process.exit(1); 
   await new C.Session(p2, { timeScale: 0.01 }).update(res);
   assert(p2.flash.subarray(0, 0x40000).every((b) => b === 0xaa), 'boot code untouched by default');
 
+  // guard: nothing past 4 MB (would wrap onto the boot code), no boot code without writeBoot
+  const refused = async (steps, opts = {}) => {
+    const pg = C.simulatorPort(); pg.flash.fill(0xaa);
+    try { await new C.Session(pg, { timeScale: 0.01 }).update(res, { steps, ...opts }); return false; }
+    catch (e) { return /Refusing/.test(e.message) && pg.flash.every((b) => b === 0xaa); }
+  };
+  assert(await refused([{ op: 'erase', addr: 0x3f0000, size: 0x20000, what: 't' }]), 'step past 4 MB refused before anything is sent');
+  assert(await refused([{ op: 'erase', addr: 0x400000, size: 0x1000, what: 't' }]), 'step at 4 MB refused');
+  assert(await refused([{ op: 'erase', addr: 0x0, size: 0x1000, what: 't' }]), 'unflagged boot-code step refused');
+
   // step table read from the stock updater equals the built-in table
   const table = C.readStepTable(fs.readFileSync(exe));
   assert(JSON.stringify(table.map((s) => [s.op, s.addr, s.size, s.res ?? null])) ===

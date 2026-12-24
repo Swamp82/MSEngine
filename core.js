@@ -11,6 +11,8 @@
   // ---------------------------------------------------------------- constants
   const ALLOWED_DEVICE_IDS = [0x57, 0x61];       // from updater @0x43bc68
   const BLOCK = 0x800;                            // 2048 bytes per data message
+  const FLASH_LIMIT = 0x400000;                   // chip 1 (MX25L3233F, 4 MB); bootloader cannot reach chip 2
+  const BOOT_END = 0x40000;                       // boot code 0x0-0x3FFFF
 
   // Step table copied from the updater (@0x43bc70): type 1 = erase, 2 = write.
   const STEPS = [
@@ -274,6 +276,10 @@
       const steps = table.filter((s) => s.op !== 'skip' && (writeBoot || !s.boot));
       for (const s of steps) {
         if (s.op === 'write' && (!res[s.res] || res[s.res].length < s.size)) throw new Error(`Firmware part ${s.res} is missing or too short.`);
+        // The bootloader sends 3-byte addresses to chip 1 only, with no range check:
+        // on a 4 MB chip anything at 0x400000+ wraps round onto the boot code.
+        if (s.addr < 0 || s.size <= 0 || s.addr + s.size > FLASH_LIMIT) throw new Error(`Refusing step at 0x${s.addr.toString(16)} (+0x${s.size.toString(16)}): outside the 4 MB flash.`);
+        if (!writeBoot && s.addr < BOOT_END) throw new Error(`Refusing step at 0x${s.addr.toString(16)}: it touches the boot code (0x0-0x3FFFF).`);
       }
       // Begin: pedal answers status 0 (ready), 0x0B (not in update mode) or 0xFF.
       const p = this._arm();
